@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -91,6 +92,12 @@ type hmacAuth struct {
 	headers []string
 }
 
+// signatureV2Marker is embedded at the start of the current string-to-sign
+// encoding. Because the marker is covered by the HMAC, a signature produced
+// under this encoding cannot be relabeled as, or confused with, one produced
+// by the legacy comma-joined encoding.
+const signatureV2Marker = "v2"
+
 // NewHmacAuth returns an HmacAuth object that can be used to sign or
 // authenticate HTTP requests based on the supplied parameters.
 func NewHmacAuth(hash crypto.Hash, key []byte, header string,
@@ -111,6 +118,15 @@ func NewHmacAuth(hash crypto.Hash, key []byte, header string,
 }
 
 func (auth *hmacAuth) StringToSign(req *http.Request) string {
+	return auth.stringToSignV2(req)
+}
+
+// stringToSignV1 reproduces the legacy canonical request. Multiple values of
+// the same header are joined with a literal comma and no escaping, which is
+// ambiguous: the rows produced by ["a", "b"] and ["a,b"] are byte-identical.
+// It must only be used to verify pre-existing signatures, never to issue new
+// ones.
+func (auth *hmacAuth) stringToSignV1(req *http.Request) string {
 	var buffer bytes.Buffer
 	_, _ = buffer.WriteString(req.Method)
 	_, _ = buffer.WriteString("\n")
@@ -126,6 +142,40 @@ func (auth *hmacAuth) StringToSign(req *http.Request) string {
 		}
 		_, _ = buffer.WriteString("\n")
 	}
+	auth.writeRequestTarget(&buffer, req)
+	return buffer.String()
+}
+
+// stringToSignV2 builds the unambiguous canonical request. Each header value
+// is written on its own line as "<decimal byte length>:<value>", preceded by
+// the number of values for that header. The decimal length prefix means no
+// character, including the comma and newline, can be confused with the
+// framing, so distinct header value lists always produce distinct strings.
+func (auth *hmacAuth) stringToSignV2(req *http.Request) string {
+	var buffer bytes.Buffer
+	_, _ = buffer.WriteString(signatureV2Marker)
+	_, _ = buffer.WriteString("\n")
+	_, _ = buffer.WriteString(req.Method)
+	_, _ = buffer.WriteString("\n")
+
+	for _, header := range auth.headers {
+		values := req.Header[header]
+		_, _ = buffer.WriteString(strconv.Itoa(len(values)))
+		_, _ = buffer.WriteString("\n")
+		for _, value := range values {
+			_, _ = buffer.WriteString(strconv.Itoa(len(value)))
+			_, _ = buffer.WriteString(":")
+			_, _ = buffer.WriteString(value)
+			_, _ = buffer.WriteString("\n")
+		}
+	}
+	auth.writeRequestTarget(&buffer, req)
+	return buffer.String()
+}
+
+// writeRequestTarget appends the request path, including any query string and
+// fragment, followed by a trailing newline.
+func (auth *hmacAuth) writeRequestTarget(buffer *bytes.Buffer, req *http.Request) {
 	_, _ = buffer.WriteString(req.URL.Path)
 	if req.URL.RawQuery != "" {
 		_, _ = buffer.WriteString("?")
@@ -136,7 +186,6 @@ func (auth *hmacAuth) StringToSign(req *http.Request) string {
 		_, _ = buffer.WriteString(req.URL.Fragment)
 	}
 	_, _ = buffer.WriteString("\n")
-	return buffer.String()
 }
 
 func (auth *hmacAuth) SignRequest(req *http.Request) {
@@ -144,13 +193,13 @@ func (auth *hmacAuth) SignRequest(req *http.Request) {
 }
 
 func (auth *hmacAuth) RequestSignature(req *http.Request) string {
-	return requestSignature(auth, req, auth.hash)
+	return requestSignature(auth, req, auth.hash, auth.stringToSignV2(req))
 }
 
-func requestSignature(auth *hmacAuth, req *http.Request,
-	hashAlgorithm crypto.Hash) string {
+func requestSignature(auth *hmacAuth, req *http.Request, hashAlgorithm crypto.Hash,
+	stringToSign string) string {
 	h := hmac.New(hashAlgorithm.New, auth.key)
-	_, _ = h.Write([]byte(auth.StringToSign(req)))
+	_, _ = h.Write([]byte(stringToSign))
 
 	if req.Body != nil {
 		reqBody, _ := io.ReadAll(req.Body)
@@ -194,7 +243,6 @@ const (
 )
 
 var validationResultStrings = []string{
-	"",
 	"ResultNoSignature",
 	"ResultInvalidFormat",
 	"ResultUnsupportedAlgorithm",
@@ -227,8 +275,20 @@ func (auth *hmacAuth) AuthenticateRequest(request *http.Request) (
 		return
 	}
 
-	computedSignature = requestSignature(auth, request, algorithm)
+	// Verify against the current encoding first, then the legacy encoding
+	// for callers that have not been upgraded yet. Both comparisons use
+	// constant-time HMAC comparison so the acceptance of legacy signatures
+	// does not introduce a timing oracle.
+	computedSignature = requestSignature(auth, request, algorithm,
+		auth.stringToSignV2(request))
 	if hmac.Equal([]byte(headerSignature), []byte(computedSignature)) {
+		result = ResultMatch
+		return
+	}
+
+	legacySignature := requestSignature(auth, request, algorithm,
+		auth.stringToSignV1(request))
+	if hmac.Equal([]byte(headerSignature), []byte(legacySignature)) {
 		result = ResultMatch
 	} else {
 		result = ResultMismatch

@@ -244,7 +244,7 @@ var _ = Describe("HTTP Upstream Suite", func() {
 					URL:    "http://example.localhost/withSignature",
 					Header: map[string][]string{
 						gapAuth:      {""},
-						gapSignature: {"sha256 osMWI8Rr0Zr5HgNq6wakrgJITVJQMmFN1fXCesrqrmM="},
+						gapSignature: {"sha256 sSZqeg2pxoRI+wYInnMN/Triek+T7celTnbbCEm5Dsk="},
 					},
 					Body:       []byte{},
 					Host:       "example.localhost",

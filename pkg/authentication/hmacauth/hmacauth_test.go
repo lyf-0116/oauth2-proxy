@@ -3,6 +3,9 @@ package hmacauth
 import (
 	"bufio"
 	"crypto"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +70,22 @@ func testHmacAuth() HmacAuth {
 		crypto.SHA1, []byte("foobar"), "GAP-Signature", HEADERS)
 }
 
+// sha1Hmac computes the raw HMAC-SHA1 of a string-to-sign followed by the
+// request body, mirroring requestSignature without going through the
+// production code path.
+func sha1Hmac(key, stringToSign, body string) []byte {
+	mac := hmac.New(sha1.New, []byte(key))
+	_, _ = mac.Write([]byte(stringToSign))
+	_, _ = mac.Write([]byte(body))
+	return mac.Sum(nil)
+}
+
+// legacyStringToSign reproduces the pre-fix comma-joined encoding so tests can
+// mint signatures that older, not-yet-upgraded callers would produce.
+func legacyStringToSign(auth HmacAuth, req *http.Request) string {
+	return auth.(*hmacAuth).stringToSignV1(req)
+}
+
 func TestRequestSignaturePost(t *testing.T) {
 	body := `{ "hello": "world!" }`
 	req := newTestRequest(
@@ -86,22 +105,24 @@ func TestRequestSignaturePost(t *testing.T) {
 	)
 
 	h := testHmacAuth()
-	assert.Equal(t, h.StringToSign(req), strings.Join([]string{
-		"POST",
-		strconv.Itoa(len(body)),
-		"deadbeef",
-		"application/json",
-		"2015-09-28",
-		"trust me",
-		"mbland",
-		"mbland@acm.org",
-		"feedbead",
-		"foo; bar; baz=quux",
-		"mbland",
-		"/foo/bar",
-	}, "\n")+"\n")
-	assert.Equal(t, h.RequestSignature(req),
-		"sha1 K4IrVDtMCRwwW8Oms0VyZWMjXHI=")
+	expectedStringToSign := "v2\nPOST\n" +
+		"1\n" + strconv.Itoa(len(strconv.Itoa(len(body)))) + ":" +
+		strconv.Itoa(len(body)) + "\n" +
+		"1\n8:deadbeef\n" +
+		"1\n16:application/json\n" +
+		"1\n10:2015-09-28\n" +
+		"1\n8:trust me\n" +
+		"1\n6:mbland\n" +
+		"1\n14:mbland@acm.org\n" +
+		"1\n8:feedbead\n" +
+		"1\n18:foo; bar; baz=quux\n" +
+		"1\n6:mbland\n" +
+		"/foo/bar\n"
+	assert.Equal(t, expectedStringToSign, h.StringToSign(req))
+	assert.Equal(t, "sha1 "+
+		base64.StdEncoding.EncodeToString(sha1Hmac("foobar",
+			expectedStringToSign, body)),
+		h.RequestSignature(req))
 
 	if requestBody, err := io.ReadAll(req.Body); err != nil {
 		panic(err)
@@ -132,22 +153,23 @@ func TestRequestSignatureGetWithFullUrl(t *testing.T) {
 	)
 
 	h := testHmacAuth()
-	assert.Equal(t, h.StringToSign(req), strings.Join([]string{
-		"GET",
-		"",
-		"",
-		"",
-		"2015-09-29",
-		"",
-		"",
-		"",
-		"",
-		"foo; bar; baz=quux",
-		"mbland",
-		"/foo/bar?baz=quux%2Fxyzzy#plugh",
-	}, "\n")+"\n")
-	assert.Equal(t, h.RequestSignature(req),
-		"sha1 ih5Jce9nsltry63rR4ImNz2hdnk=")
+	expectedStringToSign := "v2\nGET\n" +
+		"0\n" +
+		"0\n" +
+		"0\n" +
+		"1\n10:2015-09-29\n" +
+		"0\n" +
+		"0\n" +
+		"0\n" +
+		"0\n" +
+		"1\n18:foo; bar; baz=quux\n" +
+		"1\n6:mbland\n" +
+		"/foo/bar?baz=quux%2Fxyzzy#plugh\n"
+	assert.Equal(t, expectedStringToSign, h.StringToSign(req))
+	assert.Equal(t, "sha1 "+
+		base64.StdEncoding.EncodeToString(sha1Hmac("foobar",
+			expectedStringToSign, "")),
+		h.RequestSignature(req))
 }
 
 func TestRequestSignatureGetWithMultipleHeadersWithTheSameName(t *testing.T) {
@@ -164,22 +186,23 @@ func TestRequestSignatureGetWithMultipleHeadersWithTheSameName(t *testing.T) {
 	)
 
 	h := testHmacAuth()
-	assert.Equal(t, h.StringToSign(req), strings.Join([]string{
-		"GET",
-		"",
-		"",
-		"",
-		"2015-09-29",
-		"",
-		"",
-		"",
-		"",
-		"foo,bar,baz=quux",
-		"mbland",
-		"/foo/bar",
-	}, "\n")+"\n")
-	assert.Equal(t, h.RequestSignature(req),
-		"sha1 JlRkes1X+qq3Bgc/GcRyLos+4aI=")
+	expectedStringToSign := "v2\nGET\n" +
+		"0\n" +
+		"0\n" +
+		"0\n" +
+		"1\n10:2015-09-29\n" +
+		"0\n" +
+		"0\n" +
+		"0\n" +
+		"0\n" +
+		"3\n3:foo\n3:bar\n8:baz=quux\n" +
+		"1\n6:mbland\n" +
+		"/foo/bar\n"
+	assert.Equal(t, expectedStringToSign, h.StringToSign(req))
+	assert.Equal(t, "sha1 "+
+		base64.StdEncoding.EncodeToString(sha1Hmac("foobar",
+			expectedStringToSign, "")),
+		h.RequestSignature(req))
 }
 
 func TestAuthenticateRequestResultNoSignature(t *testing.T) {
@@ -237,6 +260,113 @@ func TestAuthenticateRequestMismatch(t *testing.T) {
 	assert.Equal(t, result, ResultMismatch)
 	assert.Equal(t, header, foobarAuth.RequestSignature(req))
 	assert.Equal(t, computed, barbazAuth.RequestSignature(req))
+}
+
+func TestStringToSignV2DistinguishesCommaValueFromMultipleValues(t *testing.T) {
+	auth := NewHmacAuth(crypto.SHA256, []byte("secret"), "GAP-Signature",
+		[]string{"X-Test"})
+
+	multipleValues, _ := http.NewRequest(http.MethodGet, "/path", nil)
+	multipleValues.Header.Add("X-Test", "a")
+	multipleValues.Header.Add("X-Test", "b")
+
+	singleCommaValue, _ := http.NewRequest(http.MethodGet, "/path", nil)
+	singleCommaValue.Header.Add("X-Test", "a,b")
+
+	assert.NotEqual(t, auth.StringToSign(multipleValues),
+		auth.StringToSign(singleCommaValue))
+	assert.Equal(t, "v2\nGET\n2\n1:a\n1:b\n/path\n",
+		auth.StringToSign(multipleValues))
+	assert.Equal(t, "v2\nGET\n1\n3:a,b\n/path\n",
+		auth.StringToSign(singleCommaValue))
+	assert.NotEqual(t, auth.RequestSignature(multipleValues),
+		auth.RequestSignature(singleCommaValue))
+}
+
+func TestV2SignatureCannotBeReplayedAcrossCommaAmbiguity(t *testing.T) {
+	auth := NewHmacAuth(crypto.SHA256, []byte("secret"), "GAP-Signature",
+		[]string{"X-Test"})
+
+	legitimate, _ := http.NewRequest(http.MethodGet, "/path", nil)
+	legitimate.Header.Add("X-Test", "a")
+	legitimate.Header.Add("X-Test", "b")
+
+	forged, _ := http.NewRequest(http.MethodGet, "/path", nil)
+	forged.Header.Add("X-Test", "a,b")
+
+	// A signature minted for the two-value request must not validate the
+	// single comma-containing-value request under the v2 encoding.
+	forged.Header.Set("GAP-Signature", auth.RequestSignature(legitimate))
+	result, _, _ := auth.AuthenticateRequest(forged)
+	assert.Equal(t, ResultMismatch, result)
+}
+
+func TestAuthenticateRequestAcceptsLegacyV1SignatureDuringMigration(t *testing.T) {
+	auth := testHmacAuth()
+	req := newGetRequest()
+
+	// Mint a signature with the legacy comma-joined string-to-sign, as an
+	// older caller would, and confirm the upgraded verifier still accepts it.
+	legacySignature := "sha1 " + base64.StdEncoding.EncodeToString(
+		sha1Hmac("foobar", legacyStringToSign(auth, req), ""))
+	req.Header.Set("GAP-Signature", legacySignature)
+
+	result, headerSignature, _ := auth.AuthenticateRequest(req)
+	assert.Equal(t, ResultMatch, result)
+	assert.Equal(t, legacySignature, headerSignature)
+
+	// A freshly issued signature uses the v2 encoding and also validates.
+	currentReq := newGetRequest()
+	auth.SignRequest(currentReq)
+	assert.NotEqual(t, legacySignature, auth.SignatureFromHeader(currentReq))
+	result, _, _ = auth.AuthenticateRequest(currentReq)
+	assert.Equal(t, ResultMatch, result)
+}
+
+func TestLegacyV1EncodingRemainsAmbiguousAndMustBeRetired(t *testing.T) {
+	auth := NewHmacAuth(crypto.SHA256, []byte("secret"), "GAP-Signature",
+		[]string{"X-Test"})
+
+	legitimate, _ := http.NewRequest(http.MethodGet, "/path", nil)
+	legitimate.Header.Add("X-Test", "a")
+	legitimate.Header.Add("X-Test", "b")
+
+	forged, _ := http.NewRequest(http.MethodGet, "/path", nil)
+	forged.Header.Add("X-Test", "a,b")
+
+	// The legacy encoding is inherently ambiguous, so this replay still
+	// matches while v1 verification is retained. This documents why v1 must
+	// be retired once all callers produce v2 signatures.
+	legacySignature := "sha256 " + base64.StdEncoding.EncodeToString(
+		sha256Hmac("secret", legacyStringToSign(auth, legitimate), ""))
+	forged.Header.Set("GAP-Signature", legacySignature)
+	result, _, _ := auth.AuthenticateRequest(forged)
+	assert.Equal(t, ResultMatch, result)
+
+	// Under the current encoding the two requests are never interchangeable.
+	assert.NotEqual(t, auth.RequestSignature(legitimate),
+		auth.RequestSignature(forged))
+}
+
+func sha256Hmac(key, stringToSign, body string) []byte {
+	mac := hmac.New(crypto.SHA256.New, []byte(key))
+	_, _ = mac.Write([]byte(stringToSign))
+	_, _ = mac.Write([]byte(body))
+	return mac.Sum(nil)
+}
+
+func TestAuthenticationResultStringsAreAlignedWithConstants(t *testing.T) {
+	results := []AuthenticationResult{
+		ResultNoSignature,
+		ResultInvalidFormat,
+		ResultUnsupportedAlgorithm,
+		ResultMatch,
+		ResultMismatch,
+	}
+	for _, result := range results {
+		assert.Equal(t, validationResultStrings[result], result.String())
+	}
+	assert.Equal(t, "ResultMatch", ResultMatch.String())
 }
 
 type SignatureAuthenticator struct {

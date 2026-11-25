@@ -161,7 +161,7 @@ var _ = Describe("Proxy Suite", func() {
 						URL:    "http://example.localhost/http/1234",
 						Header: map[string][]string{
 							"Gap-Auth":      {""},
-							"Gap-Signature": {"sha256 ofB1u6+FhEUbFLc3/uGbJVkl7GaN4egFqVvyO3+2I1w="},
+							"Gap-Signature": {"sha256 Zn9jXx83Yv6k5MVqLwx8gwPjTYqyA2E+mWUAE+jcydo="},
 						},
 						Body:       []byte{},
 						Host:       "example.localhost",
@@ -254,7 +254,7 @@ var _ = Describe("Proxy Suite", func() {
 						URL:    "http://example.localhost/different/backend/path/1234",
 						Header: map[string][]string{
 							"Gap-Auth":      {""},
-							"Gap-Signature": {"sha256 Pzy0fSFhzbhY0R9rj8vl5LCiIQaKVB0s6h9BADgIT4I="},
+							"Gap-Signature": {"sha256 r7Dpqgo9KOZRh2eL4b37uYUcZ/zugq/NcfujyD28iAU="},
 						},
 						Body:       []byte{},
 						Host:       "example.localhost",
@@ -275,7 +275,7 @@ var _ = Describe("Proxy Suite", func() {
 						URL:    "http://example.localhost/different/backend/path/1234/abc",
 						Header: map[string][]string{
 							"Gap-Auth":      {""},
-							"Gap-Signature": {"sha256 uqIAxSgz+onqHDMMl/EAZWbwSw56PzM90iCocNUEqmw="},
+							"Gap-Signature": {"sha256 b5jCi7fr32juUrSoddty4hMjRh/geV2peInskuJqWNE="},
 						},
 						Body:       []byte{},
 						Host:       "example.localhost",
@@ -336,7 +336,7 @@ var _ = Describe("Proxy Suite", func() {
 						URL:    "http://example.localhost/double-match/rewrite/foo",
 						Header: map[string][]string{
 							"Gap-Auth":      {""},
-							"Gap-Signature": {"sha256 Ii7wKYBkRkJH556gRUsVUwGPgF7IG7V7X4vhkiyzfQ0="},
+							"Gap-Signature": {"sha256 xVJXLcXbunIUlCNFImNgneoyHRKLVudlD+vuOeG0szo="},
 						},
 						Body:       []byte{},
 						Host:       "example.localhost",
@@ -382,7 +382,7 @@ var _ = Describe("Proxy Suite", func() {
 						URL:    "http://example.localhost/unix/file",
 						Header: map[string][]string{
 							"Gap-Auth":      {""},
-							"Gap-Signature": {"sha256 4ux8esLj2fw9sTWZwgFhb00bGbw0Fnhed5Fm9jz5Blw="},
+							"Gap-Signature": {"sha256 TfBHonEnUJrB+PtUJkREp5V5v7dWf32YW1CLG/dHBTQ="},
 						},
 						Body:       []byte{},
 						Host:       "example.localhost",
