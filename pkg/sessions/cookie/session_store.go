@@ -166,7 +166,7 @@ func NewCookieSessionStore(opts *options.SessionOptions, cookieOpts *options.Coo
 	if err != nil {
 		return nil, fmt.Errorf("error getting cookie secret: %v", err)
 	}
-	cipher, err := encryption.NewCFBCipher(encryption.SecretBytes(secret))
+	cipher, err := encryption.NewCookieCipher(encryption.SecretBytes(secret))
 	if err != nil {
 		return nil, fmt.Errorf("error initialising cipher: %v", err)
 	}

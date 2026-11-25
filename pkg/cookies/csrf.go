@@ -325,5 +325,5 @@ func makeCipher(opts *options.Cookie) (encryption.Cipher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error getting cookie secret: %v", err)
 	}
-	return encryption.NewCFBCipher(encryption.SecretBytes(secret))
+	return encryption.NewCookieCipher(encryption.SecretBytes(secret))
 }
