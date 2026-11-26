@@ -1,10 +1,13 @@
 package options
 
+import "strings"
+
 // SessionOptions contains configuration options for the SessionStore providers.
 type SessionOptions struct {
-	Type   string             `flag:"session-store-type" cfg:"session_store_type"`
-	Cookie CookieStoreOptions `cfg:",squash"`
-	Redis  RedisStoreOptions  `cfg:",squash"`
+	Type              string                   `flag:"session-store-type" cfg:"session_store_type"`
+	Cookie            CookieStoreOptions       `cfg:",squash"`
+	Redis             RedisStoreOptions        `cfg:",squash"`
+	ClientFingerprint ClientFingerprintOptions `cfg:",squash"`
 }
 
 // CookieSessionStoreType is used to indicate the CookieSessionStore should be
@@ -18,6 +21,37 @@ var RedisSessionStoreType = "redis"
 // CookieStoreOptions contains configuration options for the CookieSessionStore.
 type CookieStoreOptions struct {
 	Minimal bool `flag:"session-cookie-minimal" cfg:"session_cookie_minimal"`
+}
+
+const (
+	// ClientFingerprintSourceUserAgent binds a session to a digest of the
+	// request's User-Agent header.
+	ClientFingerprintSourceUserAgent = "user-agent"
+
+	// ClientFingerprintSourceClientCert binds a session to a digest of the
+	// client certificate presented on the request's TLS connection.
+	ClientFingerprintSourceClientCert = "client-cert"
+
+	// ClientFingerprintModeEnforce rejects sessions whose client fingerprint
+	// does not match the current request.
+	ClientFingerprintModeEnforce = "enforce"
+
+	// ClientFingerprintModeWarn logs fingerprint mismatches but allows the
+	// session to be used.
+	ClientFingerprintModeWarn = "warn"
+)
+
+// ClientFingerprintOptions controls binding sessions to client attributes.
+type ClientFingerprintOptions struct {
+	Enabled bool     `flag:"session-client-fingerprint" cfg:"session_client_fingerprint"`
+	Sources []string `flag:"session-client-fingerprint-source" cfg:"session_client_fingerprint_source"`
+	Mode    string   `flag:"session-client-fingerprint-mode" cfg:"session_client_fingerprint_mode"`
+}
+
+// Enforce reports whether a fingerprint mismatch must invalidate the session.
+// An empty or unknown mode defaults to enforcement.
+func (o ClientFingerprintOptions) Enforce() bool {
+	return !strings.EqualFold(strings.TrimSpace(o.Mode), ClientFingerprintModeWarn)
 }
 
 // RedisStoreOptions contains configuration options for the RedisSessionStore.
@@ -41,6 +75,11 @@ func sessionOptionsDefaults() SessionOptions {
 		Type: CookieSessionStoreType,
 		Cookie: CookieStoreOptions{
 			Minimal: false,
+		},
+		ClientFingerprint: ClientFingerprintOptions{
+			Enabled: false,
+			Sources: []string{ClientFingerprintSourceUserAgent},
+			Mode:    ClientFingerprintModeEnforce,
 		},
 	}
 }

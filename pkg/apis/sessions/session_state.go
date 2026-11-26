@@ -29,6 +29,10 @@ type SessionState struct {
 	Groups            []string `msgpack:"g,omitempty"`
 	PreferredUsername string   `msgpack:"pu,omitempty"`
 
+	// ClientFingerprint is a digest of the client attributes that were bound
+	// to this session when it was created.
+	ClientFingerprint string `msgpack:"cf,omitempty"`
+
 	// Additional claims
 	AdditionalClaims map[string]interface{} `msgpack:"ac,omitempty"`
 

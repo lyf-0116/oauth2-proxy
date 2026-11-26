@@ -22,6 +22,56 @@ var _ = Describe("Sessions", func() {
 		errStrings []string
 	}
 
+	type clientFingerprintTableInput struct {
+		opts       *options.Options
+		errStrings []string
+	}
+
+	DescribeTable("validateClientFingerprint",
+		func(o *clientFingerprintTableInput) {
+			Expect(validateClientFingerprint(o.opts)).To(ConsistOf(o.errStrings))
+		},
+		Entry("disabled", &clientFingerprintTableInput{
+			opts: &options.Options{
+				Session: options.SessionOptions{
+					ClientFingerprint: options.ClientFingerprintOptions{
+						Enabled: false,
+						Sources: []string{"unsupported"},
+						Mode:    "unsupported",
+					},
+				},
+			},
+			errStrings: []string{},
+		}),
+		Entry("valid user agent fingerprint", &clientFingerprintTableInput{
+			opts: &options.Options{
+				Session: options.SessionOptions{
+					ClientFingerprint: options.ClientFingerprintOptions{
+						Enabled: true,
+						Sources: []string{options.ClientFingerprintSourceUserAgent},
+						Mode:    options.ClientFingerprintModeWarn,
+					},
+				},
+			},
+			errStrings: []string{},
+		}),
+		Entry("unsupported source and mode", &clientFingerprintTableInput{
+			opts: &options.Options{
+				Session: options.SessionOptions{
+					ClientFingerprint: options.ClientFingerprintOptions{
+						Enabled: true,
+						Sources: []string{"ip-address"},
+						Mode:    "block",
+					},
+				},
+			},
+			errStrings: []string{
+				`invalid session_client_fingerprint_mode "block": must be "enforce" or "warn"`,
+				`invalid session_client_fingerprint_source "ip-address": must be "user-agent" or "client-cert"`,
+			},
+		}),
+	)
+
 	DescribeTable("validateSessionCookieMinimal",
 		func(o *cookieMinimalTableInput) {
 			Expect(validateSessionCookieMinimal(o.opts)).To(ConsistOf(o.errStrings))

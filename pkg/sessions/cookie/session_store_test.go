@@ -1,9 +1,12 @@
 package cookie
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	mathrand "math/rand"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,10 +14,12 @@ import (
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
 	sessionsapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/sessions"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/fingerprint"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/tests"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSessionStore(t *testing.T) {
@@ -53,6 +58,74 @@ func Test_copyCookie(t *testing.T) {
 
 	got := copyCookie(c)
 	assert.Equal(t, c, got)
+}
+
+func TestClientFingerprint(t *testing.T) {
+	opts := options.NewOptions()
+	opts.Cookie.Secret = "secretthirtytwobytes+abcdefghijk"
+	opts.Session.ClientFingerprint = options.ClientFingerprintOptions{
+		Enabled: true,
+		Sources: []string{options.ClientFingerprintSourceUserAgent},
+	}
+
+	store, err := NewCookieSessionStore(&opts.Session, &opts.Cookie)
+	require.NoError(t, err)
+
+	saveReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	saveReq.Header.Set("User-Agent", "browser-a")
+	saveResp := httptest.NewRecorder()
+	require.NoError(t, store.Save(saveResp, saveReq, &sessionsapi.SessionState{
+		Email: "user@example.com",
+	}))
+
+	loadReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	loadReq.Header.Set("User-Agent", "browser-b")
+	for _, cookie := range saveResp.Result().Cookies() {
+		loadReq.AddCookie(cookie)
+	}
+
+	session, err := store.Load(loadReq)
+	assert.ErrorIs(t, err, fingerprint.ErrMismatch)
+	assert.Nil(t, session)
+}
+
+func TestClientCertificateFingerprint(t *testing.T) {
+	opts := options.NewOptions()
+	opts.Cookie.Secret = "secretthirtytwobytes+abcdefghijk"
+	opts.Session.ClientFingerprint = options.ClientFingerprintOptions{
+		Enabled: true,
+		Sources: []string{options.ClientFingerprintSourceClientCert},
+	}
+
+	store, err := NewCookieSessionStore(&opts.Session, &opts.Cookie)
+	require.NoError(t, err)
+
+	clientTLS := &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{{Raw: []byte("client-cert")}},
+	}
+	saveReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	saveReq.TLS = clientTLS
+	saveResp := httptest.NewRecorder()
+	require.NoError(t, store.Save(saveResp, saveReq, &sessionsapi.SessionState{
+		Email: "user@example.com",
+	}))
+
+	loadReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	loadReq.TLS = clientTLS
+	for _, cookie := range saveResp.Result().Cookies() {
+		loadReq.AddCookie(cookie)
+	}
+
+	session, err := store.Load(loadReq)
+	require.NoError(t, err)
+	assert.NotEmpty(t, session.ClientFingerprint)
+
+	loadReq.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{{Raw: []byte("different-client-cert")}},
+	}
+	session, err = store.Load(loadReq)
+	assert.ErrorIs(t, err, fingerprint.ErrMismatch)
+	assert.Nil(t, session)
 }
 
 func Test_splitCookie(t *testing.T) {

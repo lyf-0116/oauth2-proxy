@@ -4,12 +4,36 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/encryption"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/redis"
 )
+
+func validateClientFingerprint(o *options.Options) []string {
+	opts := o.Session.ClientFingerprint
+	if !opts.Enabled {
+		return []string{}
+	}
+
+	msgs := []string{}
+	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	if mode != "" && mode != options.ClientFingerprintModeEnforce && mode != options.ClientFingerprintModeWarn {
+		msgs = append(msgs, fmt.Sprintf("invalid session_client_fingerprint_mode %q: must be %q or %q", opts.Mode, options.ClientFingerprintModeEnforce, options.ClientFingerprintModeWarn))
+	}
+
+	for _, source := range opts.Sources {
+		switch strings.ToLower(strings.TrimSpace(source)) {
+		case options.ClientFingerprintSourceUserAgent, options.ClientFingerprintSourceClientCert:
+		default:
+			msgs = append(msgs, fmt.Sprintf("invalid session_client_fingerprint_source %q: must be %q or %q", source, options.ClientFingerprintSourceUserAgent, options.ClientFingerprintSourceClientCert))
+		}
+	}
+
+	return msgs
+}
 
 func validateSessionCookieMinimal(o *options.Options) []string {
 	if !o.Session.Cookie.Minimal {

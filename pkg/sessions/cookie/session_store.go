@@ -13,6 +13,7 @@ import (
 	pkgcookies "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/cookies"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/encryption"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/fingerprint"
 )
 
 const (
@@ -28,9 +29,10 @@ var _ sessions.SessionStore = &SessionStore{}
 // SessionStore is an implementation of the sessions.SessionStore
 // interface that stores sessions in client side cookies
 type SessionStore struct {
-	Cookie       *options.Cookie
-	CookieCipher encryption.Cipher
-	Minimal      bool
+	Cookie            *options.Cookie
+	CookieCipher      encryption.Cipher
+	Minimal           bool
+	ClientFingerprint options.ClientFingerprintOptions
 }
 
 // Save takes a sessions.SessionState and stores the information from it
@@ -38,6 +40,9 @@ type SessionStore struct {
 func (s *SessionStore) Save(rw http.ResponseWriter, req *http.Request, ss *sessions.SessionState) error {
 	if ss.CreatedAt == nil || ss.CreatedAt.IsZero() {
 		ss.CreatedAtNow()
+	}
+	if err := fingerprint.Bind(req, ss, s.ClientFingerprint); err != nil {
+		return fmt.Errorf("error binding client fingerprint to session: %w", err)
 	}
 	value, err := s.cookieForSession(ss)
 	if err != nil {
@@ -65,7 +70,16 @@ func (s *SessionStore) Load(req *http.Request) (*sessions.SessionState, error) {
 		return nil, errors.New("cookie signature not valid")
 	}
 
-	return sessions.DecodeSessionState(val, s.CookieCipher, true)
+	session, err := sessions.DecodeSessionState(val, s.CookieCipher, true)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := fingerprint.Check(req, session, s.ClientFingerprint); err != nil {
+		return nil, err
+	}
+
+	return session, nil
 }
 
 // Clear clears any saved session information by writing a cookie to
@@ -172,9 +186,10 @@ func NewCookieSessionStore(opts *options.SessionOptions, cookieOpts *options.Coo
 	}
 
 	return &SessionStore{
-		CookieCipher: cipher,
-		Cookie:       cookieOpts,
-		Minimal:      opts.Cookie.Minimal,
+		CookieCipher:      cipher,
+		Cookie:            cookieOpts,
+		Minimal:           opts.Cookie.Minimal,
+		ClientFingerprint: opts.ClientFingerprint,
 	}, nil
 }
 

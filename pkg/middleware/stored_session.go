@@ -10,8 +10,10 @@ import (
 
 	"github.com/justinas/alice"
 	middlewareapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/middleware"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
 	sessionsapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/sessions"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/fingerprint"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/providers"
 )
 
@@ -76,6 +78,10 @@ type StoredSessionLoaderOptions struct {
 	// If the sesssion is older than `RefreshPeriod` but the provider doesn't
 	// refresh it, we must re-validate using this validation.
 	ValidateSession func(context.Context, *sessionsapi.SessionState) bool
+
+	// Client fingerprint configuration. When enabled, sessions loaded by a
+	// previous authentication handler are checked against the current client.
+	ClientFingerprint options.ClientFingerprintOptions
 }
 
 // NewStoredSessionLoader creates a new storedSessionLoader which loads
@@ -84,10 +90,11 @@ type StoredSessionLoaderOptions struct {
 // If a session was loader by a previous handler, it will not be replaced.
 func NewStoredSessionLoader(opts *StoredSessionLoaderOptions) alice.Constructor {
 	ss := &storedSessionLoader{
-		store:            opts.SessionStore,
-		refreshPeriod:    opts.RefreshPeriod,
-		sessionRefresher: opts.RefreshSession,
-		sessionValidator: opts.ValidateSession,
+		store:             opts.SessionStore,
+		refreshPeriod:     opts.RefreshPeriod,
+		sessionRefresher:  opts.RefreshSession,
+		sessionValidator:  opts.ValidateSession,
+		clientFingerprint: opts.ClientFingerprint,
 	}
 	return ss.loadSession
 }
@@ -95,10 +102,11 @@ func NewStoredSessionLoader(opts *StoredSessionLoaderOptions) alice.Constructor 
 // storedSessionLoader is responsible for loading sessions from cookie
 // identified sessions in the session store.
 type storedSessionLoader struct {
-	store            sessionsapi.SessionStore
-	refreshPeriod    time.Duration
-	sessionRefresher func(context.Context, *sessionsapi.SessionState) (bool, error)
-	sessionValidator func(context.Context, *sessionsapi.SessionState) bool
+	store             sessionsapi.SessionStore
+	refreshPeriod     time.Duration
+	sessionRefresher  func(context.Context, *sessionsapi.SessionState) (bool, error)
+	sessionValidator  func(context.Context, *sessionsapi.SessionState) bool
+	clientFingerprint options.ClientFingerprintOptions
 }
 
 // loadSession attempts to load a session as identified by the request cookies.
@@ -139,6 +147,10 @@ func (s *storedSessionLoader) getValidatedSession(rw http.ResponseWriter, req *h
 	if err != nil || session == nil {
 		// No session was found in the storage or error occurred, nothing more to do
 		return nil, err
+	}
+
+	if err := fingerprint.Check(req, session, s.clientFingerprint); err != nil {
+		return nil, fmt.Errorf("error validating client fingerprint for session (%s): %w", session, err)
 	}
 
 	err = s.refreshSessionIfNeeded(rw, req, session)

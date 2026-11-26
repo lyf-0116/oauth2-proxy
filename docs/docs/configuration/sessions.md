@@ -29,6 +29,38 @@ The following should be known when using this implementation:
 cannot lock sessions and while updating and refreshing sessions, there can be conflicts which force
 users to re-authenticate
 
+### Client Fingerprinting
+
+Client fingerprinting is disabled by default. When enabled with
+`--session-client-fingerprint`, OAuth2 Proxy stores a digest of the configured
+client attributes in the session and compares it whenever that session is
+loaded. A mismatch invalidates the session and requires the user to
+authenticate again.
+
+The default source is `user-agent`, which can be changed with
+`--session-client-fingerprint-source`. Multiple sources may be supplied:
+
+- `user-agent`: digest of the request's `User-Agent` header.
+- `client-cert`: digest of the leaf client certificate on the request's TLS
+  connection.
+
+Use `--session-client-fingerprint-mode=warn` to log mismatches without
+invalidating sessions while evaluating the impact of enforcement. The default
+mode is `enforce`.
+
+Client IP addresses are intentionally not supported as a fingerprint source:
+mobile and other clients frequently change addresses, which would cause
+spurious re-authentication.
+
+This feature raises the bar for replaying a copied session cookie but is not a
+substitute for strong authentication. The `User-Agent` header is
+client-controlled and can be spoofed. The `client-cert` source only works when
+OAuth2 Proxy itself terminates TLS and can see the client certificate; it does
+not work when TLS is terminated by a reverse proxy, because the proxy does not
+forward the TLS connection state.
+
+Enabling fingerprint enforcement invalidates sessions created without a stored
+fingerprint, so users will need to authenticate once after the change.
 
 ### Redis Storage
 

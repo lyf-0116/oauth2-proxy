@@ -11,7 +11,9 @@ import (
 	"time"
 
 	middlewareapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/middleware"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
 	sessionsapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/sessions"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/fingerprint"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/providers"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -801,6 +803,73 @@ func (f *fakeSessionStore) Clear(rw http.ResponseWriter, req *http.Request) erro
 
 func (f *fakeSessionStore) VerifyConnection(_ context.Context) error {
 	return nil
+}
+
+func TestStoredSessionLoaderClientFingerprint(t *testing.T) {
+	fingerprintOpts := options.ClientFingerprintOptions{
+		Enabled: true,
+		Sources: []string{options.ClientFingerprintSourceUserAgent},
+	}
+
+	tests := []struct {
+		name               string
+		sessionFingerprint string
+		wantSession        bool
+	}{
+		{
+			name:        "matching fingerprint",
+			wantSession: true,
+		},
+		{
+			name:               "mismatched fingerprint",
+			sessionFingerprint: "different-client",
+			wantSession:        false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scope := &middlewareapi.RequestScope{}
+			req := httptest.NewRequest("GET", "/", nil)
+			req.Header.Set("User-Agent", "browser-a")
+			req = middlewareapi.AddRequestScope(req, scope)
+
+			sessionFingerprint := tt.sessionFingerprint
+			if tt.wantSession {
+				var err error
+				sessionFingerprint, err = fingerprint.Compute(req, fingerprintOpts.Sources)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			store := &fakeSessionStore{
+				LoadFunc: func(_ *http.Request) (*sessionsapi.SessionState, error) {
+					return &sessionsapi.SessionState{
+						User:              "user",
+						ClientFingerprint: sessionFingerprint,
+					}, nil
+				},
+			}
+
+			var gotSession *sessionsapi.SessionState
+			handler := NewStoredSessionLoader(&StoredSessionLoaderOptions{
+				SessionStore:      store,
+				ClientFingerprint: fingerprintOpts,
+				ValidateSession:   func(context.Context, *sessionsapi.SessionState) bool { return true },
+			})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				gotSession = middlewareapi.GetRequestScope(r).Session
+			}))
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+
+			if tt.wantSession && gotSession == nil {
+				t.Fatal("expected session to be loaded")
+			}
+			if !tt.wantSession && gotSession != nil {
+				t.Fatal("expected fingerprint mismatch to discard the session")
+			}
+		})
+	}
 }
 
 // TestIsFatalRefreshError tests the isFatalRefreshError function to ensure

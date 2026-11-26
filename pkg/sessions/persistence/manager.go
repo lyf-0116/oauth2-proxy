@@ -8,22 +8,28 @@ import (
 
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/sessions"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/fingerprint"
 )
 
 // Manager wraps a Store and handles the implementation details of the
 // sessions.SessionStore with its use of session tickets
 type Manager struct {
-	Store   Store
-	Options *options.Cookie
+	Store             Store
+	Options           *options.Cookie
+	ClientFingerprint options.ClientFingerprintOptions
 }
 
 // NewManager creates a Manager that can wrap a Store and manage the
 // sessions.SessionStore implementation details
-func NewManager(store Store, cookieOpts *options.Cookie) *Manager {
-	return &Manager{
+func NewManager(store Store, cookieOpts *options.Cookie, sessionOpts ...*options.SessionOptions) *Manager {
+	manager := &Manager{
 		Store:   store,
 		Options: cookieOpts,
 	}
+	if len(sessionOpts) > 0 && sessionOpts[0] != nil {
+		manager.ClientFingerprint = sessionOpts[0].ClientFingerprint
+	}
+	return manager
 }
 
 // Save saves a session in a persistent Store. Save will generate (or reuse an
@@ -32,6 +38,9 @@ func NewManager(store Store, cookieOpts *options.Cookie) *Manager {
 func (m *Manager) Save(rw http.ResponseWriter, req *http.Request, s *sessions.SessionState) error {
 	if s.CreatedAt == nil || s.CreatedAt.IsZero() {
 		s.CreatedAtNow()
+	}
+	if err := fingerprint.Bind(req, s, m.ClientFingerprint); err != nil {
+		return fmt.Errorf("error binding client fingerprint to session: %w", err)
 	}
 
 	tckt, err := decodeTicketFromRequest(req, m.Options)
@@ -60,12 +69,21 @@ func (m *Manager) Load(req *http.Request) (*sessions.SessionState, error) {
 		return nil, err
 	}
 
-	return tckt.loadSession(
+	session, err := tckt.loadSession(
 		func(key string) ([]byte, error) {
 			return m.Store.Load(req.Context(), key)
 		},
 		m.Store.Lock,
 	)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := fingerprint.Check(req, session, m.ClientFingerprint); err != nil {
+		return nil, err
+	}
+
+	return session, nil
 }
 
 // Clear clears any saved session information for a given ticket cookie.

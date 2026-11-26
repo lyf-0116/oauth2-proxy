@@ -177,6 +177,7 @@ func TestEncodeAndDecodeSessionState(t *testing.T) {
 			ExpiresOn:         &expires,
 			RefreshToken:      "RefreshToken.12349871293847fdsaihf9238h4f91h8fr.1349f831y98fd7",
 			Nonce:             []byte("abcdef1234567890abcdef1234567890"),
+			ClientFingerprint: "f1d2d2f924e986ac86fdf7b36c94bcdf32beec15d92b2f6bbf2b4c1b9d144e84",
 		},
 		"No ExpiresOn": {
 			Email:             "username@example.com",

@@ -30,6 +30,7 @@ import (
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
 	internaloidc "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/providers/oidc"
 	sessionscookie "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/cookie"
+	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/fingerprint"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/upstream"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/util/ptr"
 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/validation"
@@ -1209,6 +1210,27 @@ func TestLoadCookiedSession(t *testing.T) {
 	assert.Equal(t, startSession.Email, session.Email)
 	assert.Equal(t, "", session.User)
 	assert.Equal(t, startSession.AccessToken, session.AccessToken)
+}
+
+func TestLoadCookiedSessionRejectsDifferentUserAgent(t *testing.T) {
+	pcTest, err := NewProcessCookieTestWithOptionsModifiers(func(opts *options.Options) {
+		opts.Session.ClientFingerprint = options.ClientFingerprintOptions{
+			Enabled: true,
+			Sources: []string{options.ClientFingerprintSourceUserAgent},
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pcTest.req.Header.Set("User-Agent", "browser-a")
+	err = pcTest.SaveSession(&sessions.SessionState{Email: "john.doe@example.com"})
+	require.NoError(t, err)
+
+	pcTest.req.Header.Set("User-Agent", "browser-b")
+	session, err := pcTest.LoadCookiedSession()
+	assert.ErrorIs(t, err, fingerprint.ErrMismatch)
+	assert.Nil(t, session)
 }
 
 func TestProcessCookieNoCookieError(t *testing.T) {
