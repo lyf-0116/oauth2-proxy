@@ -439,6 +439,71 @@ var _ = Describe("Stored Session Suite", func() {
 				refreshPeriod: 1 * time.Minute,
 			}),
 		)
+
+		It("clears the session when a refresh swaps the principal", func() {
+			createdPast := now.Add(-5 * time.Minute)
+			createdFuture := now.Add(5 * time.Minute)
+
+			stored := &sessionsapi.SessionState{
+				Subject:      "subject-alice",
+				Email:        "alice@example.com",
+				User:         "alice",
+				Groups:       []string{"users"},
+				RefreshToken: refresh,
+				CreatedAt:    &createdPast,
+				ExpiresOn:    &createdFuture,
+				Clock:        clock,
+			}
+			cleared := false
+
+			store := &fakeSessionStore{
+				LoadFunc: func(req *http.Request) (*sessionsapi.SessionState, error) {
+					session := *stored
+					session.Lock = &sessionsapi.NoOpLock{}
+					return &session, nil
+				},
+				SaveFunc: func(_ http.ResponseWriter, _ *http.Request, s *sessionsapi.SessionState) error {
+					stored = s
+					return nil
+				},
+				ClearFunc: func(_ http.ResponseWriter, _ *http.Request) error {
+					cleared = true
+					return nil
+				},
+			}
+
+			opts := &StoredSessionLoaderOptions{
+				SessionStore:  store,
+				RefreshPeriod: 1 * time.Minute,
+				RefreshSession: func(_ context.Context, s *sessionsapi.SessionState) (bool, error) {
+					// Simulate a compromised/mis-issued refresh token that now
+					// resolves to a different account.
+					s.Subject = "subject-bob"
+					s.Email = "bob@example.com"
+					s.User = "bob"
+					return true, nil
+				},
+				ValidateSession: func(_ context.Context, _ *sessionsapi.SessionState) bool {
+					Fail("validation must not run once the principal mismatch is detected")
+					return false
+				},
+			}
+
+			scope := &middlewareapi.RequestScope{}
+			req := httptest.NewRequest("", "/", nil)
+			req = middlewareapi.AddRequestScope(req, scope)
+			rw := httptest.NewRecorder()
+
+			var gotSession *sessionsapi.SessionState
+			handler := NewStoredSessionLoader(opts)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				gotSession = middlewareapi.GetRequestScope(r).Session
+			}))
+			handler.ServeHTTP(rw, req)
+
+			Expect(gotSession).To(BeNil())
+			Expect(cleared).To(BeTrue())
+			Expect(stored.Subject).To(Equal("subject-alice"), "the swapped session must never be persisted")
+		})
 	})
 
 	Context("refreshSessionIfNeeded", func() {
@@ -676,7 +741,7 @@ var _ = Describe("Stored Session Suite", func() {
 
 				req := httptest.NewRequest("", "/", nil)
 				req = middlewareapi.AddRequestScope(req, &middlewareapi.RequestScope{})
-				err := s.refreshSession(nil, req, in.session)
+				err := s.refreshSession(nil, req, in.session, in.session)
 				if in.expectedErr != nil {
 					Expect(err).To(MatchError(in.expectedErr))
 				} else {
@@ -721,6 +786,171 @@ var _ = Describe("Stored Session Suite", func() {
 				},
 				expectedErr: errors.New("error saving session: unable to save session"),
 				expectSaved: true,
+			}),
+		)
+	})
+
+	Context("refresh session identity verification", func() {
+		type identityRefreshTableInput struct {
+			name            string
+			previous        *sessionsapi.SessionState
+			refreshed       *sessionsapi.SessionState
+			expectedErr     error
+			expectSaved     bool
+			expectCleared   bool
+			expectValidated bool
+		}
+
+		createdPast := time.Now().Add(-5 * time.Minute)
+		createdFuture := time.Now().Add(5 * time.Minute)
+
+		DescribeTable("verifies the refreshed principal",
+			func(in identityRefreshTableInput) {
+				saved := false
+				cleared := false
+				validated := false
+
+				session := &sessionsapi.SessionState{}
+				*session = *in.previous
+
+				store := &fakeSessionStore{
+					LoadFunc: func(req *http.Request) (*sessionsapi.SessionState, error) {
+						session.Lock = &testLock{}
+						return session, nil
+					},
+					SaveFunc: func(_ http.ResponseWriter, _ *http.Request, s *sessionsapi.SessionState) error {
+						saved = true
+						*session = *s
+						return nil
+					},
+					ClearFunc: func(_ http.ResponseWriter, _ *http.Request) error {
+						cleared = true
+						return nil
+					},
+				}
+
+				loader := &storedSessionLoader{
+					refreshPeriod: 1 * time.Minute,
+					store:         store,
+					sessionRefresher: func(_ context.Context, ss *sessionsapi.SessionState) (bool, error) {
+						// Simulate the provider overwriting the session identity
+						// claims with the refreshed token's claims.
+						ss.Subject = in.refreshed.Subject
+						ss.Email = in.refreshed.Email
+						ss.Groups = in.refreshed.Groups
+						ss.PreferredUsername = in.refreshed.PreferredUsername
+						return true, nil
+					},
+					sessionValidator: func(_ context.Context, _ *sessionsapi.SessionState) bool {
+						validated = true
+						return true
+					},
+				}
+
+				req := httptest.NewRequest("", "/", nil)
+				req = middlewareapi.AddRequestScope(req, &middlewareapi.RequestScope{})
+				err := loader.refreshSessionIfNeeded(nil, req, in.previous)
+				if in.expectedErr != nil {
+					Expect(err).To(MatchError(ContainSubstring(in.expectedErr.Error())))
+				} else {
+					Expect(err).ToNot(HaveOccurred())
+				}
+				Expect(saved).To(Equal(in.expectSaved), "unexpected save behavior")
+				Expect(cleared).To(Equal(in.expectCleared), "unexpected clear behavior")
+				Expect(validated).To(Equal(in.expectValidated), "unexpected validation behavior")
+			},
+			Entry("same principal with renamed email is allowed and saved", identityRefreshTableInput{
+				previous: &sessionsapi.SessionState{
+					Subject:      "sub-1",
+					Email:        "old@example.com",
+					Groups:       []string{"g1"},
+					CreatedAt:    &createdPast,
+					ExpiresOn:    &createdFuture,
+					RefreshToken: refresh,
+				},
+				refreshed: &sessionsapi.SessionState{
+					Subject: "sub-1",
+					Email:   "new@example.com",
+					Groups:  []string{"g1"},
+				},
+				expectedErr:     nil,
+				expectSaved:     true,
+				expectCleared:   false,
+				expectValidated: true,
+			}),
+			Entry("changed principal clears the session and skips validation", identityRefreshTableInput{
+				previous: &sessionsapi.SessionState{
+					Subject:      "sub-1",
+					Email:        "alice@example.com",
+					Groups:       []string{"g1"},
+					CreatedAt:    &createdPast,
+					ExpiresOn:    &createdFuture,
+					RefreshToken: refresh,
+				},
+				refreshed: &sessionsapi.SessionState{
+					Subject: "sub-2",
+					Email:   "bob@example.com",
+					Groups:  []string{"g1"},
+				},
+				expectedErr:     sessionsapi.ErrSessionSubjectMismatch,
+				expectSaved:     false,
+				expectCleared:   true,
+				expectValidated: false,
+			}),
+			Entry("lost groups clear the session and skip validation", identityRefreshTableInput{
+				previous: &sessionsapi.SessionState{
+					Subject:      "sub-1",
+					Email:        "alice@example.com",
+					Groups:       []string{"g1", "g2"},
+					CreatedAt:    &createdPast,
+					ExpiresOn:    &createdFuture,
+					RefreshToken: refresh,
+				},
+				refreshed: &sessionsapi.SessionState{
+					Subject: "sub-1",
+					Email:   "alice@example.com",
+					Groups:  []string{"g1"},
+				},
+				expectedErr:     sessionsapi.ErrSessionGroupsDowngraded,
+				expectSaved:     false,
+				expectCleared:   true,
+				expectValidated: false,
+			}),
+			Entry("legacy session without stored subject is treated as unknown", identityRefreshTableInput{
+				previous: &sessionsapi.SessionState{
+					Email:        "alice@example.com",
+					Groups:       []string{"g1"},
+					CreatedAt:    &createdPast,
+					ExpiresOn:    &createdFuture,
+					RefreshToken: refresh,
+				},
+				refreshed: &sessionsapi.SessionState{
+					Subject: "sub-1",
+					Email:   "alice@example.com",
+					Groups:  []string{"g1"},
+				},
+				expectedErr:     nil,
+				expectSaved:     true,
+				expectCleared:   false,
+				expectValidated: true,
+			}),
+			Entry("refreshed token without subject is treated as unknown", identityRefreshTableInput{
+				previous: &sessionsapi.SessionState{
+					Subject:      "sub-1",
+					Email:        "alice@example.com",
+					Groups:       []string{"g1"},
+					CreatedAt:    &createdPast,
+					ExpiresOn:    &createdFuture,
+					RefreshToken: refresh,
+				},
+				refreshed: &sessionsapi.SessionState{
+					Email:  "alice@example.com",
+					Groups: []string{"g1"},
+				},
+				expectedErr:     nil,
+				expectSaved:     true,
+				expectCleared:   false,
+				expectValidated: true,
 			}),
 		)
 	})

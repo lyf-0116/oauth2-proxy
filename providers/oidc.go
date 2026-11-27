@@ -192,6 +192,7 @@ func (p *OIDCProvider) redeemRefreshToken(ctx context.Context, s *sessions.Sessi
 	// If it doesn't, it's probably better to retain the old one.
 	if newSession.IDToken != "" {
 		s.IDToken = newSession.IDToken
+		s.Subject = newSession.Subject
 		s.Email = newSession.Email
 		s.User = newSession.User
 		s.Groups = newSession.Groups

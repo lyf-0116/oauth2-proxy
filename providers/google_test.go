@@ -120,6 +120,31 @@ func TestGoogleProviderGetEmailAddress(t *testing.T) {
 	assert.Equal(t, "refresh12345", session.RefreshToken)
 }
 
+func TestGoogleProviderRefreshSessionUpdatesSubject(t *testing.T) {
+	p := newGoogleProvider(t)
+	body, err := json.Marshal(redeemResponse{
+		AccessToken: "new-access-token",
+		ExpiresIn:   10,
+		IDToken:     "ignored prefix." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub": "google-sub-123", "email": "michael.bland@gsa.gov", "email_verified":true}`)),
+	})
+	assert.Equal(t, nil, err)
+	var server *httptest.Server
+	p.RedeemURL, server = newRedeemServer(body)
+	defer server.Close()
+
+	session := &sessions.SessionState{
+		RefreshToken: "refresh12345",
+		Subject:      "google-sub-123",
+		Email:        "michael.bland@gsa.gov",
+	}
+
+	refreshed, err := p.RefreshSession(context.Background(), session)
+	assert.Equal(t, nil, err)
+	assert.Equal(t, true, refreshed)
+	assert.Equal(t, "new-access-token", session.AccessToken)
+	assert.Equal(t, "google-sub-123", session.Subject)
+}
+
 func TestGoogleProviderGetEmailAddressUnverified(t *testing.T) {
 	p := newGoogleProvider(t)
 	body, err := json.Marshal(redeemResponse{

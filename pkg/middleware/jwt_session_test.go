@@ -64,6 +64,7 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 		IDToken:     verifiedToken,
 		Email:       "john@example.com",
 		User:        "1234567890",
+		Subject:     "1234567890",
 		ExpiresOn:   &verifiedSessionExpiry,
 	}
 
@@ -501,6 +502,7 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 			expectedGroups            []string
 			expectedExpires           *time.Time
 			expectedPreferredUsername string
+			expectedSubject           string
 		}
 
 		DescribeTable("when creating a session from an IDToken",
@@ -540,6 +542,9 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 				Expect(session.ExpiresOn.Unix()).To(Equal(in.expectedExpires.Unix()))
 				Expect(session.RefreshToken).To(BeEmpty())
 				Expect(session.PreferredUsername).To(Equal(in.expectedPreferredUsername))
+				if in.expectedSubject != "" {
+					Expect(session.Subject).To(Equal(in.expectedSubject))
+				}
 			},
 			Entry("with no email", tokenToSessionTableInput{
 				idToken: idTokenClaims{
@@ -555,6 +560,7 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 				expectedErr:     nil,
 				expectedUser:    "123456789",
 				expectedEmail:   "123456789",
+				expectedSubject: "123456789",
 				expectedExpires: &expiresFuture,
 			}),
 			Entry("with a verified email", tokenToSessionTableInput{
@@ -575,6 +581,7 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 				expectedUser:              "123456789",
 				expectedEmail:             "foo@example.com",
 				expectedPreferredUsername: "foo",
+				expectedSubject:           "123456789",
 				expectedExpires:           &expiresFuture,
 			}),
 			Entry("with a non-verified email", tokenToSessionTableInput{
@@ -717,6 +724,7 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 				expectedUser:              "custom-user",
 				expectedEmail:             "custom@example.com",
 				expectedPreferredUsername: "custom-name",
+				expectedSubject:           "subject",
 				expectedExpires:           &expiresFuture,
 			}),
 			Entry("with a missing mapped email falling back to the mapped user", tokenToSessionTableInput{
@@ -736,6 +744,7 @@ Nnc3a3lGVWFCNUMxQnNJcnJMTWxka1dFaHluYmI4Ongtb2F1dGgtYmFzaWM=`
 				expectedUser:              "custom-user",
 				expectedEmail:             "custom-user",
 				expectedPreferredUsername: "custom-user",
+				expectedSubject:           "subject",
 				expectedExpires:           &expiresFuture,
 			}),
 			Entry("with a non-string mapped email", tokenToSessionTableInput{

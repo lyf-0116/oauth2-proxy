@@ -32,6 +32,15 @@ const (
 	sessionRefreshRetryPeriod = 10 * time.Millisecond
 )
 
+var (
+	// ErrSessionSubjectMismatch is returned when a refresh redeems tokens for
+	// a different principal than the one the session was created for.
+	ErrSessionSubjectMismatch = sessionsapi.ErrSessionSubjectMismatch
+	// ErrSessionGroupsDowngraded is returned when a refreshed session no
+	// longer contains one or more groups of the original session.
+	ErrSessionGroupsDowngraded = sessionsapi.ErrSessionGroupsDowngraded
+)
+
 // isFatalRefreshError checks if a refresh error indicates a revoked or
 // non-existent session that should be immediately invalidated.
 // Fatal errors indicate the session is no longer valid at the provider level.
@@ -213,9 +222,19 @@ func (s *storedSessionLoader) refreshSessionIfNeeded(rw http.ResponseWriter, req
 		return nil
 	}
 
+	// Snapshot the identity-bearing claims before the refresh so that the
+	// refreshed tokens can be verified to still represent the same principal.
+	preRefreshSession := *session
+
 	// We are holding the lock and the session needs a refresh
 	logger.Printf("Refreshing session - User: %s; SessionAge: %s", session.User, session.Age())
-	if err := s.refreshSession(rw, req, session); err != nil {
+	if err := s.refreshSession(rw, req, session, &preRefreshSession); err != nil {
+		if errors.Is(err, sessionsapi.ErrSessionSubjectMismatch) ||
+			errors.Is(err, sessionsapi.ErrSessionGroupsDowngraded) {
+			// The session has already been cleared and an audit event emitted.
+			// Do not fall through to validation: force re-authentication now.
+			return fmt.Errorf("session identity verification failed after refresh: %w", err)
+		}
 		logger.Errorf("Unable to refresh session: %v", err)
 
 		// Check if this is a fatal error that indicates the session is revoked
@@ -245,9 +264,13 @@ func needsRefresh(refreshPeriod time.Duration, session *sessionsapi.SessionState
 	return refreshPeriod > time.Duration(0) && session.Age() > refreshPeriod
 }
 
-// refreshSession attempts to refresh the session with the provider
-// and will save the session if it was updated.
-func (s *storedSessionLoader) refreshSession(rw http.ResponseWriter, req *http.Request, session *sessionsapi.SessionState) error {
+// refreshSession attempts to refresh the session with the provider and will
+// save the session if it was updated. Before saving, it verifies that the
+// refreshed tokens still represent the same principal as the pre-refresh
+// session. A changed principal (or a loss of groups) clears the session and
+// forces re-authentication instead of silently swapping the identity behind
+// the same cookie.
+func (s *storedSessionLoader) refreshSession(rw http.ResponseWriter, req *http.Request, session, previous *sessionsapi.SessionState) error {
 	refreshed, err := s.sessionRefresher(req.Context(), session)
 	if err != nil && !errors.Is(err, providers.ErrNotImplemented) {
 		return fmt.Errorf("error refreshing tokens: %v", err)
@@ -269,6 +292,21 @@ func (s *storedSessionLoader) refreshSession(rw http.ResponseWriter, req *http.R
 		return nil
 	}
 
+	// Verify the identity of the refreshed session against the pre-refresh
+	// session. The principal identifier (sub) must not change; an empty
+	// subject on either side is treated as "unknown" (e.g. sessions created
+	// before the subject was persisted) rather than as a mismatch. Email and
+	// username renames are allowed as long as the principal is unchanged,
+	// while losing groups is an authorization downgrade.
+	if err := session.VerifyRefreshIdentity(previous); err != nil {
+		s.handleRefreshIdentityError(rw, req, session, previous, err)
+		return err
+	}
+
+	// Log benign identity changes (same principal, renamed display claims) so
+	// that account renames remain visible in the audit trail.
+	logRefreshIdentityChanges(req, session, previous)
+
 	// If we refreshed, update the `CreatedAt` time to reset the refresh timer
 	// (In case underlying provider implementations forget)
 	session.CreatedAtNow()
@@ -280,6 +318,45 @@ func (s *storedSessionLoader) refreshSession(rw http.ResponseWriter, req *http.R
 		return fmt.Errorf("error saving session: %v", err)
 	}
 	return nil
+}
+
+// handleRefreshIdentityError emits an explicit audit event and clears the
+// stored session whenever a refresh would have changed the authenticated
+// principal or reduced its authorizations. Clearing both the backend store
+// and the cookie forces a fresh interactive login.
+func (s *storedSessionLoader) handleRefreshIdentityError(rw http.ResponseWriter, req *http.Request, session, previous *sessionsapi.SessionState, verifyErr error) {
+	switch {
+	case errors.Is(verifyErr, sessionsapi.ErrSessionSubjectMismatch):
+		logger.PrintAuthf(previous.Email, req, logger.AuthFailure,
+			"Refused refreshed session: principal changed from subject %q (user %q) to subject %q (user %q); clearing session and requiring re-authentication",
+			previous.Subject, previous.User, session.Subject, session.User)
+	case errors.Is(verifyErr, sessionsapi.ErrSessionGroupsDowngraded):
+		logger.PrintAuthf(previous.Email, req, logger.AuthFailure,
+			"Refused refreshed session: subject %q lost one or more groups after refresh (previous: %v, refreshed: %v); clearing session and requiring re-authentication",
+			previous.Subject, previous.Groups, session.Groups)
+	default:
+		logger.PrintAuthf(previous.Email, req, logger.AuthFailure,
+			"Refused refreshed session: identity verification failed: %v; clearing session and requiring re-authentication", verifyErr)
+	}
+
+	if err := s.store.Clear(rw, req); err != nil {
+		logger.Errorf("error clearing session after failed identity verification: %v", err)
+	}
+}
+
+// logRefreshIdentityChanges records display-claim renames that were accepted
+// because the principal identifier stayed the same (or was unknown).
+func logRefreshIdentityChanges(req *http.Request, session, previous *sessionsapi.SessionState) {
+	if previous.Email != "" && session.Email != previous.Email {
+		logger.PrintAuthf(previous.Email, req, logger.AuthSuccess,
+			"Session email changed after refresh for subject %q: %q -> %q",
+			session.Subject, previous.Email, session.Email)
+	}
+	if previous.PreferredUsername != "" && session.PreferredUsername != previous.PreferredUsername {
+		logger.PrintAuthf(previous.Email, req, logger.AuthSuccess,
+			"Session preferred username changed after refresh for subject %q: %q -> %q",
+			session.Subject, previous.PreferredUsername, session.PreferredUsername)
+	}
 }
 
 // validateSession checks whether the session has expired and performs

@@ -247,6 +247,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "janed@me.com",
 				Groups:            []string{"test:a", "test:b"},
 				PreferredUsername: "Jane Dobbs",
@@ -267,6 +268,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "unverified@email.com",
 				Groups:            []string{"test:a", "test:b"},
 				PreferredUsername: "Mystery Man",
@@ -279,8 +281,9 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			GroupsClaim:     "groups",
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
-				User:  "123456789",
-				Email: "complex@claims.com",
+				User:    "123456789",
+				Subject: "123456789",
+				Email:   "complex@claims.com",
 				Groups: []string{
 					"{\"groupId\":\"Admin Group Id\",\"roles\":[\"Admin\"]}",
 					"12345",
@@ -296,6 +299,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			EmailClaim:      "email",
 			GroupsClaim:     "groups",
 			ExpectedSession: &sessions.SessionState{
+				Subject:           "123456789",
 				User:              "+4798765432",
 				Email:             "janed@me.com",
 				Groups:            []string{"test:a", "test:b"},
@@ -309,6 +313,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			EmailClaim:      "email",
 			GroupsClaim:     "groups",
 			ExpectedSession: &sessions.SessionState{
+				Subject:           "123456789",
 				User:              "[\"test:c\",\"test:d\"]",
 				Email:             "janed@me.com",
 				Groups:            []string{"test:a", "test:b"},
@@ -323,6 +328,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "+4025205729",
 				Groups:            []string{"test:a", "test:b"},
 				PreferredUsername: "Mystery Man",
@@ -336,6 +342,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "[\"test:c\",\"test:d\"]",
 				Groups:            []string{"test:a", "test:b"},
 				PreferredUsername: "Mystery Man",
@@ -349,6 +356,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "",
 				Groups:            []string{"test:a", "test:b"},
 				PreferredUsername: "Mystery Man",
@@ -362,6 +370,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "janed@me.com",
 				Groups:            []string{"test:c", "test:d"},
 				PreferredUsername: "Jane Dobbs",
@@ -375,6 +384,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "janed@me.com",
 				Groups:            nil,
 				PreferredUsername: "Jane Dobbs",
@@ -388,6 +398,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "janed@me.com",
 				Groups:            []string{"1", "2", "3"},
 				PreferredUsername: "Jane Dobbs",
@@ -401,6 +412,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			UserClaim:       "sub",
 			ExpectedSession: &sessions.SessionState{
 				User:              "123456789",
+				Subject:           "123456789",
 				Email:             "janed@me.com",
 				Groups:            []string{"janed@me.com"},
 				PreferredUsername: "Jane Dobbs",
@@ -410,18 +422,23 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			IDToken:                minimalIDToken,
 			SetProfileURL:          true,
 			ExpectProfileURLCalled: true,
-			ExpectedSession:        &sessions.SessionState{},
+			ExpectedSession: &sessions.SessionState{
+				Subject: "123456789",
+			},
 		},
 		"Skip claims request to ProfileURL": {
 			IDToken:                  minimalIDToken,
 			SetProfileURL:            true,
 			SkipClaimsFromProfileURL: true,
-			ExpectedSession:          &sessions.SessionState{},
+			ExpectedSession: &sessions.SessionState{
+				Subject: "123456789",
+			},
 		},
 		"Additional claims": {
 			IDToken:          defaultIDToken,
 			AdditionalClaims: []string{"phone_number", "picture"},
 			ExpectedSession: &sessions.SessionState{
+				Subject:           "123456789",
 				PreferredUsername: "Jane Dobbs",
 				AdditionalClaims: map[string]interface{}{
 					"phone_number": "+4798765432",
@@ -433,6 +450,7 @@ func TestProviderData_buildSessionFromClaims(t *testing.T) {
 			IDToken:          defaultIDToken,
 			AdditionalClaims: []string{"phone_number", "picture1"},
 			ExpectedSession: &sessions.SessionState{
+				Subject:           "123456789",
 				PreferredUsername: "Jane Dobbs",
 				AdditionalClaims: map[string]interface{}{
 					"phone_number": "+4798765432",

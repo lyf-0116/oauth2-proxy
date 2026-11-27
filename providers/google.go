@@ -239,6 +239,7 @@ func (p *GoogleProvider) Redeem(ctx context.Context, redirectURL, code, codeVeri
 		RefreshToken: jsonResponse.RefreshToken,
 		Email:        c.Email,
 		User:         c.Subject,
+		Subject:      c.Subject,
 	}
 	ss.CreatedAtNow()
 	ss.ExpiresIn(time.Duration(jsonResponse.ExpiresIn) * time.Second)
@@ -552,8 +553,16 @@ func (p *GoogleProvider) redeemRefreshToken(ctx context.Context, s *sessions.Ses
 		return err
 	}
 
+	// Extract the principal from the refreshed ID token so that a refresh
+	// token redeemed for a different account can be detected downstream.
+	refreshedClaims, err := claimsFromIDToken(data.IDToken)
+	if err != nil {
+		return err
+	}
+
 	s.AccessToken = data.AccessToken
 	s.IDToken = data.IDToken
+	s.Subject = refreshedClaims.Subject
 
 	s.CreatedAtNow()
 	s.ExpiresIn(time.Duration(data.ExpiresIn) * time.Second)

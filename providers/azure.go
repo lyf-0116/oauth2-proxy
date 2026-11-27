@@ -272,6 +272,9 @@ func (p *AzureProvider) extractClaimsIntoSession(ctx context.Context, session *s
 	}
 
 	session.Email = s.Email
+	if s.Subject != "" {
+		session.Subject = s.Subject
+	}
 	if s.Groups != nil {
 		session.Groups = s.Groups
 	}

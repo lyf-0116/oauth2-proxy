@@ -276,6 +276,10 @@ func (p *ProviderData) buildSessionFromClaims(rawIDToken, accessToken string) (*
 		claim string
 		dst   interface{}
 	}{
+		// The `sub` claim is the stable principal identifier and is captured
+		// independently of the configurable user claim so that refresh flows
+		// can verify the same principal is behind the refreshed tokens.
+		{oidcUserClaim, &ss.Subject},
 		{p.UserClaim, &ss.User},
 		{p.EmailClaim, &ss.Email},
 		{p.GroupsClaim, &ss.Groups},

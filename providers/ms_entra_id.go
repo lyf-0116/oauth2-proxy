@@ -192,6 +192,7 @@ func (p *MicrosoftEntraIDProvider) redeemRefreshTokenWithFederatedToken(ctx cont
 	// ref. https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse
 	if newSession.IDToken != "" {
 		s.IDToken = newSession.IDToken
+		s.Subject = newSession.Subject
 		s.Email = newSession.Email
 		s.User = newSession.User
 		s.Groups = newSession.Groups

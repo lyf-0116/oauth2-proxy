@@ -47,6 +47,7 @@ func CreateTokenToSessionFunc(verify VerifyFunc, mapping SessionClaimMapping) To
 		}
 
 		newSession := &sessionsapi.SessionState{}
+		newSession.Subject = idToken.Subject
 		var verified *bool
 		for _, field := range []struct {
 			claim string

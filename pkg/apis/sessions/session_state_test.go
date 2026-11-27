@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vmihailenco/msgpack/v5"
 )
 
 func TestCreatedAtNow(t *testing.T) {
@@ -381,4 +382,159 @@ func TestSessionState_String_RefreshTokenTrue(t *testing.T) {
 	if !strings.Contains(result, "refresh_token:true") {
 		t.Errorf("Expected 'refresh_token:true' in output, got: %s", result)
 	}
+}
+
+func TestVerifyRefreshIdentity(t *testing.T) {
+	testCases := []struct {
+		name        string
+		previous    *SessionState
+		refreshed   *SessionState
+		expectedErr error
+	}{
+		{
+			name: "same subject and groups, email renamed",
+			previous: &SessionState{
+				Subject: "sub-1",
+				Email:   "old@example.com",
+				Groups:  []string{"g1", "g2"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+				Email:   "new@example.com",
+				Groups:  []string{"g1", "g2"},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "same subject, groups extended",
+			previous: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1", "g2"},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "subject changed",
+			previous: &SessionState{
+				Subject: "sub-1",
+				Email:   "alice@example.com",
+				Groups:  []string{"g1"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-2",
+				Email:   "bob@example.com",
+				Groups:  []string{"g1"},
+			},
+			expectedErr: ErrSessionSubjectMismatch,
+		},
+		{
+			name: "group lost with same subject",
+			previous: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1", "g2"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1"},
+			},
+			expectedErr: ErrSessionGroupsDowngraded,
+		},
+		{
+			name: "all groups removed with same subject",
+			previous: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+			},
+			expectedErr: ErrSessionGroupsDowngraded,
+		},
+		{
+			name: "legacy session without subject is treated as unknown, not mismatch",
+			previous: &SessionState{
+				Email:  "alice@example.com",
+				Groups: []string{"g1"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+				Email:   "alice@example.com",
+				Groups:  []string{"g1"},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "refreshed token without subject is treated as unknown",
+			previous: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1"},
+			},
+			refreshed: &SessionState{
+				Groups: []string{"g1"},
+			},
+			expectedErr: nil,
+		},
+		{
+			name: "legacy session with lost groups still triggers downgrade",
+			previous: &SessionState{
+				Groups: []string{"g1", "g2"},
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1"},
+			},
+			expectedErr: ErrSessionGroupsDowngraded,
+		},
+		{
+			name: "no previous groups, refreshed has groups",
+			previous: &SessionState{
+				Subject: "sub-1",
+			},
+			refreshed: &SessionState{
+				Subject: "sub-1",
+				Groups:  []string{"g1"},
+			},
+			expectedErr: nil,
+		},
+		{
+			name:        "nil previous session",
+			previous:    nil,
+			refreshed:   &SessionState{Subject: "sub-1"},
+			expectedErr: nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.refreshed.VerifyRefreshIdentity(tc.previous)
+			if tc.expectedErr != nil {
+				require.Error(t, err)
+				assert.ErrorIs(t, err, tc.expectedErr)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestSubjectSerializationAndClaim(t *testing.T) {
+	// The subject must survive msgpack serialization so that sessions
+	// persisted in cookies/Redis carry the principal identifier.
+	ss := &SessionState{
+		Subject: "stable-subject",
+		Email:   "alice@example.com",
+	}
+
+	packed, err := msgpack.Marshal(ss)
+	require.NoError(t, err)
+
+	var decoded SessionState
+	require.NoError(t, msgpack.Unmarshal(packed, &decoded))
+	assert.Equal(t, ss.Subject, decoded.Subject)
+	assert.Equal(t, ss.Email, decoded.Email)
+	assert.Equal(t, []string{"stable-subject"}, ss.GetClaim("sub"))
 }

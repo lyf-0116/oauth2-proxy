@@ -8,6 +8,16 @@
 
 ## Changes since v7.15.6
 
+- Security: sessions now store the OIDC `sub` (principal) identifier and
+  verify it after every token refresh. A refresh that returns tokens for a
+  different principal, or a refreshed session that loses previously granted
+  groups, clears the session and forces re-authentication with an explicit
+  audit event, instead of silently swapping the identity behind the same
+  cookie. Email/preferred-username renames with the same principal are still
+  allowed (and audited). Sessions persisted before this upgrade carry no
+  subject and are treated as "unknown" rather than as a mismatch, so existing
+  cookies keep working until their next interactive login.
+
 # V7.15.6
 
 ## Release Highlights

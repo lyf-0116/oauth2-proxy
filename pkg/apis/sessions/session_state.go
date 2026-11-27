@@ -3,6 +3,7 @@ package sessions
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -28,6 +29,13 @@ type SessionState struct {
 	User              string   `msgpack:"u,omitempty"`
 	Groups            []string `msgpack:"g,omitempty"`
 	PreferredUsername string   `msgpack:"pu,omitempty"`
+
+	// Subject is the stable identifier of the authenticated principal
+	// (the OIDC `sub` claim). It is captured at login and used to verify
+	// that a token refresh still represents the same principal.
+	// Sessions created before this field existed deserialize with an empty
+	// Subject, which is treated as "unknown" rather than a mismatch.
+	Subject string `msgpack:"sub,omitempty"`
 
 	// Additional claims
 	AdditionalClaims map[string]interface{} `msgpack:"ac,omitempty"`
@@ -113,6 +121,9 @@ func (s *SessionState) Age() time.Duration {
 // String constructs a summary of the session state
 func (s *SessionState) String() string {
 	o := fmt.Sprintf("Session{email:%s user:%s PreferredUsername:%s", s.Email, s.User, s.PreferredUsername)
+	if s.Subject != "" {
+		o += fmt.Sprintf(" subject:%s", s.Subject)
+	}
 	if s.AccessToken != "" {
 		o += " token:true"
 	}
@@ -161,6 +172,8 @@ func (s *SessionState) GetClaim(claim string) []string {
 		return groups
 	case "preferred_username":
 		return []string{s.PreferredUsername}
+	case "sub", "subject":
+		return []string{s.Subject}
 	default:
 		return s.getAdditionalClaim(claim)
 	}
@@ -174,6 +187,68 @@ func (s *SessionState) getAdditionalClaim(claim string) []string {
 		}
 	}
 	return []string{}
+}
+
+// ErrSessionSubjectMismatch indicates that a refreshed session belongs to a
+// different principal than the one the session was originally created for.
+// The session must be cleared and the user forced to re-authenticate.
+var ErrSessionSubjectMismatch = errors.New("session subject changed after refresh")
+
+// ErrSessionGroupsDowngraded indicates that a refreshed session lost one or
+// more of the groups granted to the original session. Losing authorization
+// must not be silently accepted, so the user must re-authenticate.
+var ErrSessionGroupsDowngraded = errors.New("session lost one or more groups after refresh")
+
+// VerifyRefreshIdentity compares the identity of the current (refreshed)
+// session against the state captured before the refresh.
+//
+// The principal identifier (Subject) is authoritative:
+//   - If either side is empty (sessions persisted before Subject was stored,
+//     or a provider that does not return one), the result is "unknown" and no
+//     mismatch is raised, so existing cookies keep working after an upgrade.
+//   - If both are set and differ, the refresh token was redeemed for a
+//     different account and ErrSessionSubjectMismatch is returned.
+//
+// When the principal is the same (or unknown on either side), display claims
+// are allowed to change: an email or preferred username rename is accepted and
+// the refreshed values are already held by s. A loss of any group previously
+// held is treated as an authorization downgrade and returns
+// ErrSessionGroupsDowngraded.
+func (s *SessionState) VerifyRefreshIdentity(previous *SessionState) error {
+	if previous == nil {
+		return nil
+	}
+
+	if s.Subject != "" && previous.Subject != "" && s.Subject != previous.Subject {
+		return fmt.Errorf("%w: previous subject %q, refreshed subject %q",
+			ErrSessionSubjectMismatch, previous.Subject, s.Subject)
+	}
+
+	if lostGroups(previous.Groups, s.Groups) {
+		return fmt.Errorf("%w: previous groups %v, refreshed groups %v",
+			ErrSessionGroupsDowngraded, previous.Groups, s.Groups)
+	}
+
+	return nil
+}
+
+// lostGroups reports whether any group in previous is not present in current.
+func lostGroups(previous, current []string) bool {
+	if len(previous) == 0 {
+		return false
+	}
+
+	currentGroups := make(map[string]struct{}, len(current))
+	for _, group := range current {
+		currentGroups[group] = struct{}{}
+	}
+
+	for _, group := range previous {
+		if _, ok := currentGroups[group]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckNonce compares the Nonce against a potential hash of it
